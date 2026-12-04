@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Closing the Loop with Fixed-Point Self-Attention — Interactive Explainer</title>
+  <meta name="description" content="An interactive visual guide to Fixed-Point Self-Attention (FPSA): iterating attention to equilibrium inside a Transformer layer with zero extra parameters." />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Closing the Loop with Fixed-Point Self-Attention" />
+  <meta property="og:description" content="Interactive visual explainer for FPSA (NeurIPS 2026): iterate self-attention to equilibrium inside a Transformer layer with zero extra parameters." />
+  <meta property="og:url" content="https://mrinal18.github.io/fixed-point-self-attention/" />
+  <meta property="og:image" content="https://mrinal18.github.io/fixed-point-self-attention/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Closing the Loop with Fixed-Point Self-Attention" />
+  <meta name="twitter:description" content="Interactive visual explainer for FPSA (NeurIPS 2026): iterate self-attention to equilibrium inside a Transformer layer with zero extra parameters." />
+  <meta name="twitter:image" content="https://mrinal18.github.io/fixed-point-self-attention/og-card.png" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%232563eb'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="progress-bar" id="progressBar" aria-hidden="true"></div>
+
+  <!-- Minimalist Sticky Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>FPSA Explorer</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Article sections">
+        <a href="#act-1">The Loop</a>
+        <a href="#act-2">Live Sandbox</a>
+        <a href="#act-3">Stability</a>
+        <a href="#act-4">O(1) Training</a>
+        <a href="#act-5">Results</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <a class="pill-link" href="https://github.com/mrinal18/fixed-point-self-attention" target="_blank" rel="noopener noreferrer">
+          GitHub ↗
+        </a>
+        <a class="pill-link" href="https://arxiv.org/abs/2611.40535" target="_blank" rel="noopener noreferrer">
+          arXiv:2611.40535 ↗
+        </a>
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle dark mode" title="Toggle light/dark theme">
+          <span id="themeIcon">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="wide">
+        <div class="hero-badge-row">
+          <span class="badge badge-accent">NeurIPS 2026</span>
+          <span class="badge">Interactive Paper Explainer</span>
+          <span class="badge">~5 min read</span>
+        </div>
+
+        <h1>Closing the Loop with<br />Fixed-Point Self-Attention</h1>
+
+        <p class="hero-subtitle">
+          Standard Transformers compute attention once and move on.
+          <strong>FPSA</strong> turns each attention layer into a self-refining equilibrium—giving hard tokens room to think, with <em>zero added parameters</em>.
+        </p>
+
+        <p class="hero-meta">
+          <strong>Mrinal Mathur</strong>, <strong>Barak A. Pearlmutter</strong>, <strong>Sergey Plis</strong>
+          &nbsp;·&nbsp; Google Research, Maynooth University, Georgia State University
+        </p>
+
+        <!-- Zero-overload TL;DR strip -->
+        <div class="glance-grid" aria-label="Paper highlights">
+          <div class="glance-card">
+            <div class="glance-value">+0</div>
+            <div class="glance-label">Added parameters — drop-in replacement for MHA</div>
+          </div>
+          <div class="glance-card">
+            <div class="glance-value">3–6</div>
+            <div class="glance-label">Median iterations per layer (2–3 easy, 15+ hard)</div>
+          </div>
+          <div class="glance-card">
+            <div class="glance-value">1.3–1.4×</div>
+            <div class="glance-label">Wall-clock time (~1.6× GFLOPs vs BERT-Base)</div>
+          </div>
+          <div class="glance-card">
+            <div class="glance-value">O(1)</div>
+            <div class="glance-label">Backward memory via implicit differentiation</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- ACT 1: THE CORE IDEA                                                -->
+    <!-- =================================================================== -->
+    <section class="act" id="act-1">
+      <div class="prose">
+        <div class="act-eyebrow">01 · The Core Idea</div>
+        <h2>Attention depends on representations — and vice versa</h2>
+        <p class="act-lead">
+          In a standard Transformer layer, queries examine keys, pull values once, and immediately hand off to the next layer. Every token gets the exact same single pass, whether it is trivial punctuation or an ambiguous pronoun.
+        </p>
+        <p>
+          <strong>Fixed-Point Self-Attention (FPSA)</strong> closes this loop <em>inside</em> a single attention module.
+          The value vectors <span class="tag-v">V = X W<sub>V</sub></span> are computed once from the layer input and <strong>held fixed</strong>.
+          Meanwhile, <span class="tag-q">Q<sub>t</sub></span> and <span class="tag-k">K<sub>t</sub></span> are repeatedly recomputed from the evolving state <span class="tag-q">Z<sub>t</sub></span> until the representation settles into an equilibrium <span class="tag-eq">Z<sup>*</sup> = f(Z<sup>*</sup>)</span>.
+        </p>
+      </div>
+
+      <div class="wide">
+        <div class="lab-card">
+          <div class="lab-header">
+            <div class="lab-title-group">
+              <span class="lab-pill">Interactive</span>
+              <span class="lab-title">Single-Pass Attention vs. Closed-Loop FPSA</span>
+            </div>
+            <div class="segmented" role="tablist" aria-label="Attention mode">
+              <button class="seg-btn" id="modeStandardBtn" type="button">Standard (1 pass)</button>
+              <button class="seg-btn active" id="modeFpsaBtn" type="button">FPSA (Fixed-Point)</button>
+            </div>
+          </div>
+
+          <div class="lab-body">
+            <div class="arch-stage">
+              <!-- Live Animated Architecture SVG -->
+              <div class="arch-svg-wrap">
+                <svg class="arch-svg" id="archSvg" viewBox="0 0 560 290" role="img" aria-label="Comparison diagram of standard self-attention and fixed-point self-attention">
+                  <defs>
+                    <marker id="arrowQ" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-q)" />
+                    </marker>
+                    <marker id="arrowV" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-v)" />
+                    </marker>
+                    <marker id="arrowMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-muted)" />
+                    </marker>
+                    <marker id="arrowEq" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-eq)" />
+                    </marker>
+                  </defs>
+
+                  <!-- Input X -->
+                  <g>
+                    <rect x="20" y="116" width="66" height="46" rx="10" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.5" />
+                    <text x="53" y="137" text-anchor="middle" font-family="var(--font-mono)" font-size="13" font-weight="600" fill="var(--ink)">X</text>
+                    <text x="53" y="153" text-anchor="middle" font-size="10" fill="var(--ink-muted)">Layer in</text>
+                  </g>
+
+                  <!-- Fixed V Path (Bottom, Amber Anchor) -->
+                  <path d="M 86 150 C 115 150, 115 228, 152 228" fill="none" stroke="var(--accent-v)" stroke-width="2" marker-end="url(#arrowV)" />
+                  <g id="nodeV">
+                    <rect x="158" y="205" width="128" height="46" rx="10" fill="var(--accent-v-soft)" stroke="var(--accent-v)" stroke-width="1.8" />
+                    <text x="222" y="226" text-anchor="middle" font-family="var(--font-mono)" font-size="12.5" font-weight="600" fill="var(--accent-v)">V = X W_V</text>
+                    <text id="vSubLabel" x="222" y="242" text-anchor="middle" font-size="10" fill="var(--ink-secondary)">Locked · computed once</text>
+                  </g>
+                  <path d="M 286 228 C 325 228, 325 162, 344 162" fill="none" stroke="var(--accent-v)" stroke-width="2" marker-end="url(#arrowV)" />
+
+                  <!-- State Z_t Node (Top) -->
+                  <path d="M 86 130 C 115 130, 115 92, 152 92" fill="none" stroke="var(--ink-muted)" stroke-width="1.8" marker-end="url(#arrowMuted)" />
+                  <g id="nodeQK">
+                    <rect id="qkBox" x="158" y="66" width="128" height="54" rx="10" fill="var(--accent-q-soft)" stroke="var(--accent-q)" stroke-width="1.8" />
+                    <text id="qkTitle" x="222" y="88" text-anchor="middle" font-family="var(--font-mono)" font-size="12.5" font-weight="600" fill="var(--accent-q)">Q_t, K_t</text>
+                    <text id="qkSub" x="222" y="106" text-anchor="middle" font-size="10" fill="var(--ink-secondary)">from state Z_t</text>
+                  </g>
+                  <path d="M 286 92 C 322 92, 322 126, 344 126" fill="none" stroke="var(--accent-q)" stroke-width="2" marker-end="url(#arrowQ)" />
+
+                  <!-- Attention Operator -->
+                  <g id="nodeAttn">
+                    <rect id="attnBox" x="350" y="106" width="110" height="72" rx="12" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.8" />
+                    <text x="405" y="135" text-anchor="middle" font-family="var(--font-sans)" font-size="12.5" font-weight="600" fill="var(--ink)">Softmax</text>
+                    <text x="405" y="153" text-anchor="middle" font-family="var(--font-mono)" font-size="11" fill="var(--ink-secondary)">Attn(Q,K) · V</text>
+                    <text id="attnIterLabel" x="405" y="169" text-anchor="middle" font-family="var(--font-mono)" font-size="9.5" fill="var(--accent-q)">step t = 0</text>
+                  </g>
+
+                  <!-- Feedback Loop Path (Only in FPSA mode) -->
+                  <g id="loopGroup">
+                    <path id="loopPath" d="M 405 106 C 405 26, 222 26, 222 60" fill="none" stroke="var(--accent-q)" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#arrowQ)" />
+                    <rect x="257" y="14" width="118" height="24" rx="12" fill="var(--bg-elevated)" stroke="var(--accent-q)" stroke-width="1.2" />
+                    <text id="loopBadgeText" x="316" y="30" text-anchor="middle" font-family="var(--font-mono)" font-size="10.5" font-weight="600" fill="var(--accent-q)">Z_{t+1} = f(Z_t)</text>
+                    <!-- Animated pulse dot traveling around the loop -->
+                    <circle id="loopPulse" r="5" fill="var(--accent-q)" cx="405" cy="106" opacity="0.95" />
+                  </g>
+
+                  <!-- Output Z* -->
+                  <path id="outArrow" d="M 460 142 L 488 142" fill="none" stroke="var(--accent-eq)" stroke-width="2" marker-end="url(#arrowEq)" />
+                  <g id="nodeOut">
+                    <rect id="outBox" x="494" y="116" width="52" height="52" rx="10" fill="var(--accent-eq-soft)" stroke="var(--accent-eq)" stroke-width="1.8" />
+                    <text id="outText" x="520" y="141" text-anchor="middle" font-family="var(--font-mono)" font-size="13" font-weight="700" fill="var(--accent-eq)">Z*</text>
+                    <text id="outSub" x="520" y="156" text-anchor="middle" font-size="9" fill="var(--ink-secondary)">Equilib.</text>
+                  </g>
+                </svg>
+              </div>
+
+              <!-- Live Telemetry Panel -->
+              <div class="arch-telemetry">
+                <div class="telemetry-box">
+                  <div class="telemetry-row">
+                    <span class="telemetry-key">Status</span>
+                    <span class="status-chip iterating" id="archStatus">Iterating</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="telemetry-key">Iteration step</span>
+                    <span class="telemetry-val" id="archStepVal">t = 0</span>
+                  </div>
+                  <div class="telemetry-row">
+                    <span class="telemetry-key">Relative residual ‖ΔZ‖ / ‖Z‖</span>
+                    <span class="telemetry-val" id="archResVal">0.480</span>
+                  </div>
+                  <div class="meter-track" aria-hidden="true">
+                    <div class="meter-fill" id="archResBar" style="width: 85%;"></div>
+                  </div>
+                </div>
+
+                <div class="controls-row">
+                  <button class="btn btn-primary" id="archPlayBtn" type="button">▶ Play Loop</button>
+                  <button class="btn" id="archStepBtn" type="button">Step +1</button>
+                  <button class="btn" id="archResetBtn" type="button">Reset</button>
+                </div>
+
+                <p id="archCaption" style="font-size: 0.85rem; color: var(--ink-secondary); margin: 0;">
+                  Press <strong>Play Loop</strong> or <strong>Step +1</strong> to watch <span class="tag-q">Q<sub>t</sub>, K<sub>t</sub></span> re-query the locked <span class="tag-v">V</span> until the state stops changing.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="lab-footer">
+            <span><strong>Key insight:</strong> Only the attention step loops — the FFN and other blocks run once, keeping overhead modest.</span>
+            <span>Parameters added: <strong>0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="prose">
+        <details class="deep-dive">
+          <summary>
+            <span class="summary-left">
+              <span class="summary-tag">Math</span>
+              <span>Formal fixed-point update equation</span>
+            </span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="deep-dive-body">
+            <p>
+              Given layer input <em>X</em>, FPSA precomputes the value matrix once, <em>V</em> = <em>X W<sub>V</sub></em>, initializes <em>Z</em><sub>0</sub> = <em>X</em>, and iterates the attention operator:
+            </p>
+            <div class="eq-block">
+              <span class="var">Q<sub>t</sub></span> = <span class="var">Z<sub>t</sub> W<sub>Q</sub></span>, &nbsp;&nbsp;
+              <span class="var">K<sub>t</sub></span> = <span class="var">Z<sub>t</sub> W<sub>K</sub></span>, &nbsp;&nbsp;
+              <span class="var">V</span> = <span class="var">X W<sub>V</sub></span> &nbsp;(fixed)
+            </div>
+            <div class="eq-block">
+              <span class="var">f</span>(<span class="var">Z<sub>t</sub></span>; <span class="var">X</span>) = softmax<span style="font-size: 1.25em;">(</span>
+              <span class="frac">
+                <span class="frac-num"><span class="var">Q<sub>t</sub> K<sub>t</sub><sup>⊤</sup></span></span>
+                <span class="frac-den">√<span class="var">d<sub>k</sub></span></span>
+              </span>
+              <span style="font-size: 1.25em;">)</span> <span class="var">V W<sub>O</sub></span>
+            </div>
+            <p style="margin-bottom: 0;">
+              With optional damping <em>α</em> ∈ (0, 1], the iterate updates as <em>Z</em><sub><em>t</em>+1</sub> = (1 − <em>α</em>)<em>Z<sub>t</sub></em> + <em>α</em> · <em>f</em>(<em>Z<sub>t</sub></em>; <em>X</em>) (alongside residual/norm stabilization) until the per-token relative change ‖<em>Z</em><sub><em>t</em>+1</sub> − <em>Z<sub>t</sub></em>‖ / ‖<em>Z<sub>t</sub></em>‖ falls below tolerance <em>ε</em>.
+            </p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- ACT 2: LIVE FPSA ATTENTION SANDBOX                                  -->
+    <!-- =================================================================== -->
+    <section class="act" id="act-2">
+      <div class="prose">
+        <div class="act-eyebrow">02 · Live Simulation</div>
+        <h2>Watch easy tokens freeze while hard tokens keep thinking</h2>
+        <p class="act-lead">
+          Because convergence is measured per token, FPSA produces <strong>adaptive computation depth</strong> without any learned halting network.
+        </p>
+        <p>
+          Below is a live Fixed-Point Self-Attention dynamical system running directly in your browser. Pick a sentence, scrub the iteration slider, and click any token to see how its attention sharpens from an uncertain first pass into a clean fixed point.
+        </p>
+      </div>
+
+      <div class="wide">
+        <div class="lab-card">
+          <div class="lab-header">
+            <div class="lab-title-group">
+              <span class="lab-pill">Live Math</span>
+              <span class="lab-title">FPSA Token Refinement Sandbox</span>
+            </div>
+            <div class="segmented" id="presetSwitcher" role="tablist" aria-label="Sentence presets">
+              <button class="seg-btn active" data-preset="coref" type="button">Ambiguous Pronoun</button>
+              <button class="seg-btn" data-preset="simple" type="button">Simple Sentence</button>
+              <button class="seg-btn" data-preset="multihop" type="button">Multi-Hop Link</button>
+            </div>
+          </div>
+
+          <div class="lab-body">
+            <!-- Controls row -->
+            <div class="sandbox-top">
+              <div class="controls-row">
+                <button class="btn btn-primary" id="sbPlayBtn" type="button">▶ Animate</button>
+                <div class="slider-group" style="min-width: 190px;">
+                  <div class="slider-label">
+                    <span>Iteration step</span>
+                    <code id="sbStepLabel">t = 1 / 14</code>
+                  </div>
+                  <input type="range" id="sbStepSlider" min="1" max="14" value="1" />
+                </div>
+              </div>
+
+              <div class="controls-row">
+                <div class="slider-group">
+                  <div class="slider-label">
+                    <span>Damping α</span>
+                    <code id="sbAlphaLabel">0.65</code>
+                  </div>
+                  <input type="range" id="sbAlphaSlider" min="0.25" max="1.0" step="0.05" value="0.65" />
+                </div>
+                <div class="slider-group">
+                  <div class="slider-label">
+                    <span>Sharpness 1/τ</span>
+                    <code id="sbBetaLabel">2.2</code>
+                  </div>
+                  <input type="range" id="sbBetaSlider" min="1.0" max="4.0" step="0.2" value="2.2" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Interactive clickable tokens -->
+            <div class="token-strip" id="tokenStrip" aria-label="Interactive sentence tokens"></div>
+
+            <!-- Two-column visualization: Attention Arcs + Convergence Trajectory -->
+            <div class="sandbox-grid">
+              <div class="sandbox-panel">
+                <div class="panel-heading">
+                  <span>Attention from <strong id="selectedTokenName" style="color: var(--accent-q);">"it"</strong> at step <span id="arcStepNum">1</span></span>
+                  <span style="font-family: var(--font-mono); font-size: 0.72rem;" id="entropyBadge">entropy: —</span>
+                </div>
+                <canvas class="arc-canvas" id="arcCanvas"></canvas>
+                <div class="sandbox-insight" id="sandboxInsight"></div>
+              </div>
+
+              <div class="sandbox-panel">
+                <div class="panel-heading">
+                  <span>Per-token residual ‖Δz<sub>i</sub>‖ / ‖z<sub>i</sub>‖ across steps</span>
+                  <span style="font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent-eq);">ε = 0.04</span>
+                </div>
+                <canvas class="sparkline-canvas" id="sparkCanvas"></canvas>
+                <div style="margin-top: 0.75rem;">
+                  <div class="panel-heading" style="margin-bottom: 0.35rem;">
+                    <span>Full attention matrix A<sup>(t)</sup></span>
+                    <span style="font-size: 0.72rem; color: var(--ink-muted);">rows = query · cols = key</span>
+                  </div>
+                  <div class="heatmap-grid" id="heatmapGrid"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="lab-footer">
+            <span><em>Illustrative live simulation</em> running actual iterative Q/K refinement with fixed V in-browser.</span>
+            <span id="convergedSummary">Converged tokens: 0 / 0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="prose">
+        <div class="callout">
+          <strong>Why does iterating attention sharpen focus?</strong>
+          A single softmax pass averages across competing candidates. When queries and keys are recomputed from the evolving state, the loop creates a <em>positive feedback</em> dynamic akin to modern Hopfield retrieval — weak distractors fade out while the true referent locks in.
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- ACT 3: WHY IT CONVERGES (FIXED V + CONTRACTION)                     -->
+    <!-- =================================================================== -->
+    <section class="act" id="act-3">
+      <div class="prose">
+        <div class="act-eyebrow">03 · Stability &amp; Geometry</div>
+        <h2>Why hold Values fixed — and when does the loop settle?</h2>
+        <p class="act-lead">
+          Iterating an arbitrary attention block can fail in two ways: representations either collapse to a single average vector, or bounce around forever without converging.
+        </p>
+        <p>
+          FPSA avoids both traps through two clean geometric choices: <strong>holding <span class="tag-v">V</span> anchored to the input</strong> preserves token identity and prevents rank collapse, while keeping the local map contractive (spectral radius <em>ρ</em> &lt; 1, aided by damping) guarantees convergence to a unique equilibrium.
+        </p>
+      </div>
+
+      <div class="wide">
+        <div class="lab-card">
+          <div class="lab-header">
+            <div class="lab-title-group">
+              <span class="lab-pill">Phase Space</span>
+              <span class="lab-title">Drag Z<sub>0</sub> to Explore Fixed-Point Convergence</span>
+            </div>
+            <div class="segmented" id="vModeSwitcher" role="tablist" aria-label="Value anchoring mode">
+              <button class="seg-btn active" data-vmode="fixed" type="button">Fixed V (FPSA)</button>
+              <button class="seg-btn" data-vmode="unfixed" type="button">Unfixed V (Collapse)</button>
+            </div>
+          </div>
+
+          <div class="lab-body">
+            <div class="phase-grid">
+              <div class="phase-canvas-wrap">
+                <canvas class="phase-canvas" id="phaseCanvas"></canvas>
+                <div class="phase-hint">Click or drag anywhere to move initial state Z₀</div>
+              </div>
+
+              <div class="phase-controls">
+                <div class="slider-group">
+                  <div class="slider-label">
+                    <span>Effective Contraction Rate ρ</span>
+                    <code id="rhoLabel">0.72</code>
+                  </div>
+                  <input type="range" id="rhoSlider" min="0.35" max="1.15" step="0.02" value="0.72" />
+                </div>
+
+                <div class="slider-group">
+                  <div class="slider-label">
+                    <span>Damping α</span>
+                    <code id="phaseAlphaLabel">0.80</code>
+                  </div>
+                  <input type="range" id="phaseAlphaSlider" min="0.25" max="1.0" step="0.05" value="0.80" />
+                </div>
+
+                <div class="regime-card" id="regimeCard">
+                  <div class="regime-title" id="regimeTitle" style="color: var(--accent-eq);">Contractive Regime (ρ &lt; 1)</div>
+                  <p class="regime-desc" id="regimeDesc">
+                    Every starting state Z₀ spirals smoothly into the same unique fixed point Z* anchored by V.
+                  </p>
+                </div>
+
+                <div class="telemetry-box" style="padding: 0.75rem 0.95rem;">
+                  <div class="telemetry-row" style="margin-bottom: 0.25rem;">
+                    <span class="telemetry-key">Steps to ε &lt; 0.02</span>
+                    <span class="telemetry-val" id="phaseStepsVal">7</span>
+                  </div>
+                  <div class="telemetry-row" style="margin-bottom: 0;">
+                    <span class="telemetry-key">Final distance to Z*</span>
+                    <span class="telemetry-val" id="phaseDistVal">0.008</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="lab-footer">
+            <span>Try pushing <strong>ρ &gt; 1.0</strong> and then lowering <strong>Damping α</strong> to see how damping rescues stability.</span>
+            <span>Banach Contraction Principle</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="prose">
+        <details class="deep-dive">
+          <summary>
+            <span class="summary-left">
+              <span class="summary-tag">Theory</span>
+              <span>Banach fixed-point theorem &amp; damping</span>
+            </span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="deep-dive-body">
+            <p>
+              If the attention update map <em>f</em> is a contraction with Lipschitz constant <em>L<sub>f</sub></em> &lt; 1, Banach's theorem guarantees a <strong>unique</strong> equilibrium <em>Z</em><sup>*</sup> = <em>f</em>(<em>Z</em><sup>*</sup>) and geometric convergence ‖<em>Z<sub>t</sub></em> − <em>Z</em><sup>*</sup>‖ ≤ <em>L<sub>f</sub><sup>t</sup></em> ‖<em>Z</em><sub>0</sub> − <em>Z</em><sup>*</sup>‖ from any initialization.
+            </p>
+            <p style="margin-bottom: 0;">
+              When raw attention updates oscillate, damped iteration <em>Z</em><sub><em>t</em>+1</sub> = (1 − <em>α</em>)<em>Z<sub>t</sub></em> + <em>α f</em>(<em>Z<sub>t</sub></em>) averages the current state with the new proposal, shrinking oscillation modes without changing the fixed point itself (since <em>Z</em><sup>*</sup> = <em>f</em>(<em>Z</em><sup>*</sup>) still satisfies <em>Z</em><sup>*</sup> = (1 − <em>α</em>)<em>Z</em><sup>*</sup> + <em>α f</em>(<em>Z</em><sup>*</sup>)).
+            </p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- ACT 4: O(1) MEMORY & IMPLICIT DIFFERENTIATION                       -->
+    <!-- =================================================================== -->
+    <section class="act" id="act-4">
+      <div class="prose">
+        <div class="act-eyebrow">04 · Training &amp; Efficiency</div>
+        <h2>Backpropagating through a loop in constant O(1) memory</h2>
+        <p class="act-lead">
+          Normally, iterating a layer <em>T</em> times means storing <em>T</em> copies of intermediate activations for backpropagation — exploding GPU memory.
+        </p>
+        <p>
+          Because FPSA solves for an equilibrium <span class="tag-eq">Z<sup>*</sup> = f(Z<sup>*</sup>)</span>, it can bypass unrolling entirely. Using the <strong>Implicit Function Theorem</strong>, gradients are computed directly at the converged state <span class="tag-eq">Z<sup>*</sup></span> regardless of how many forward iterations it took to get there.
+        </p>
+      </div>
+
+      <div class="wide">
+        <div class="lab-card">
+          <div class="lab-header">
+            <div class="lab-title-group">
+              <span class="lab-pill">Memory Lab</span>
+              <span class="lab-title">Activation Memory: Unrolled BPTT vs. Implicit Differentiation</span>
+            </div>
+            <div class="slider-group" style="min-width: 220px;">
+              <div class="slider-label">
+                <span>Forward depth</span>
+                <code id="memDepthLabel">T = 8 steps</code>
+              </div>
+              <input type="range" id="memDepthSlider" min="1" max="24" value="8" />
+            </div>
+          </div>
+
+          <div class="lab-body">
+            <div class="mem-grid">
+              <div class="mem-col">
+                <div class="mem-col-head">
+                  <span class="mem-col-title">Standard Unrolling (BPTT)</span>
+                  <span class="mem-badge linear" id="bpttBadge">O(T) · 8× stored</span>
+                </div>
+                <div class="mem-blocks" id="bpttBlocks" aria-label="BPTT stored activation frames"></div>
+                <p style="font-size: 0.82rem; color: var(--ink-secondary); margin: 0;">
+                  Must keep every intermediate state <code>Z₁ … Z_T</code> in VRAM to trace gradients backward through time.
+                </p>
+              </div>
+
+              <div class="mem-col">
+                <div class="mem-col-head">
+                  <span class="mem-col-title">FPSA Implicit Differentiation</span>
+                  <span class="mem-badge const" id="implicitBadge">O(1) · 1× stored</span>
+                </div>
+                <div class="mem-blocks" id="implicitBlocks" aria-label="Implicit differentiation stored frame"></div>
+                <p style="font-size: 0.82rem; color: var(--ink-secondary); margin: 0;">
+                  Runs the forward loop under <code>no_grad()</code>, then computes gradients analytically at the equilibrium <code>Z*</code>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="lab-footer">
+            <span><strong>Bonus over Looped Transformers:</strong> Iterating <em>only</em> attention (not whole MLP + LN blocks) keeps median 3–6 steps at ~<strong>1.6× GFLOPs</strong> and <strong>1.3–1.4× wall-clock</strong>.</span>
+            <span id="memSavingsText">8× activation memory saved</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="prose">
+        <details class="deep-dive">
+          <summary>
+            <span class="summary-left">
+              <span class="summary-tag">Code</span>
+              <span>Drop-in PyTorch diff: Standard MHA → FPSA (~15 lines)</span>
+            </span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="deep-dive-body">
+            <p style="margin-top: 0;">
+              FPSA reuses the exact same <code>W_Q, W_K, W_V, W_O</code> weights — zero new parameters, localized to the attention module:
+            </p>
+            <pre class="code-block"><code><span class="code-kw">def</span> forward(self, x, mask=None):
+    <span class="code-comment"># 1. Compute V once from input and hold fixed</span>
+    v = split_heads(self.W_V(x))
+
+<span class="code-diff-add">    <span class="code-comment"># 2. Iterate Q, K from evolving state z under no_grad</span>
+    z = x
+    <span class="code-kw">with</span> torch.no_grad():
+        <span class="code-kw">for</span> _ <span class="code-kw">in</span> range(self.max_iter):
+            z_next = self._attn_step(z, v, mask)
+            <span class="code-kw">if</span> rel_residual(z_next, z) &lt; self.tol:
+                <span class="code-kw">break</span>
+            z = (1 - self.alpha) * z + self.alpha * z_next
+
+    <span class="code-comment"># 3. Attach O(1) implicit gradient at equilibrium z*</span>
+    z_star = self._attn_step(z.detach(), v, mask)
+    <span class="code-kw">return</span> adjoint_or_phantom_grad(z_star, z, v, mask)</span></code></pre>
+          </div>
+        </details>
+
+        <details class="deep-dive">
+          <summary>
+            <span class="summary-left">
+              <span class="summary-tag">Math</span>
+              <span>Implicit Function Theorem gradient formula</span>
+            </span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="deep-dive-body">
+            <p style="margin-top: 0;">
+              Differentiating both sides of the equilibrium equation <em>Z</em><sup>*</sup> = <em>f<sub>θ</sub></em>(<em>Z</em><sup>*</sup>, <em>X</em>) with respect to parameters <em>θ</em> yields:
+            </p>
+            <div class="eq-block">
+              <span class="frac">
+                <span class="frac-num">∂ℒ</span>
+                <span class="frac-den">∂θ</span>
+              </span>
+              =
+              <span class="frac">
+                <span class="frac-num">∂ℒ</span>
+                <span class="frac-den">∂Z<sup>*</sup></span>
+              </span>
+              (<em>I</em> − <em>J<sub>f</sub></em>(<em>Z</em><sup>*</sup>))<sup>−1</sup>
+              <span class="frac">
+                <span class="frac-num">∂f<sub>θ</sub>(Z<sup>*</sup>, X)</span>
+                <span class="frac-den">∂θ</span>
+              </span>
+            </div>
+            <p style="margin-bottom: 0;">
+              No intermediate states <em>Z</em><sub>1</sub>, …, <em>Z</em><sub><em>T</em>−1</sub> appear in this expression. The inverse Jacobian-vector product can be approximated with a 1-step phantom gradient or refined via a short Neumann / adjoint solve in constant memory.
+            </p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- ACT 5: RESULTS ACROSS MODALITIES                                    -->
+    <!-- =================================================================== -->
+    <section class="act" id="act-5">
+      <div class="prose">
+        <div class="act-eyebrow">05 · Empirical Evidence</div>
+        <h2>One primitive, consistent gains across modalities</h2>
+        <p class="act-lead">
+          Rather than overwhelming you with wall-to-wall tables, explore the paper's key empirical findings one domain at a time.
+        </p>
+      </div>
+
+      <div class="wide">
+        <div class="lab-card">
+          <div class="lab-header">
+            <div class="lab-title-group">
+              <span class="lab-pill">Benchmarks</span>
+              <span class="lab-title">Results Explorer (arXiv:2611.40535)</span>
+            </div>
+            <div class="segmented results-tabs" id="resultsTabs" role="tablist" aria-label="Result categories">
+              <button class="seg-btn active" data-tab="nlp" type="button">Language Encoders</button>
+              <button class="seg-btn" data-tab="vision" type="button">Vision &amp; Multimodal</button>
+              <button class="seg-btn" data-tab="llm" type="button">7B LLMs (LoRA)</button>
+              <button class="seg-btn" data-tab="compute" type="button">Compute Cost</button>
+            </div>
+          </div>
+
+          <div class="lab-body">
+            <!-- Panel 1: NLP Encoders -->
+            <div class="result-panel active" id="panel-nlp">
+              <div class="metric-pair-grid">
+                <div class="metric-highlight">
+                  <div class="metric-big">+10.1</div>
+                  <div class="metric-title">Average Gain on GLUE</div>
+                  <p class="metric-note">
+                    Over scale-matched reproduced encoder baselines, using the exact same parameter count.
+                  </p>
+                </div>
+                <div class="metric-highlight">
+                  <div class="metric-big">+15.1 F1</div>
+                  <div class="metric-title">Improvement on SQuAD</div>
+                  <p class="metric-note">
+                    Question answering benefits strongly from iterative query-key disambiguation over passage context.
+                  </p>
+                </div>
+              </div>
+              <p style="font-size: 0.9rem; color: var(--ink-secondary); margin: 0;">
+                <strong>Why encoders shine here:</strong> Tasks like natural language inference, linguistic acceptability, and extractive QA frequently require resolving subtle cross-sentence dependencies where a single attention pass under-commits.
+              </p>
+            </div>
+
+            <!-- Panel 2: Vision & Multimodal -->
+            <div class="result-panel" id="panel-vision">
+              <div class="vision-demo">
+                <div>
+                  <div class="patch-grid" id="visionPatchGrid" aria-label="Illustrative vision patch iteration map"></div>
+                  <div style="font-size: 0.74rem; color: var(--ink-muted); text-align: center; margin-top: 0.45rem;">
+                    Illustrative per-patch iteration depth (2–3 bg · 10+ edges)
+                  </div>
+                </div>
+                <div>
+                  <h3 style="font-family: var(--font-serif); font-size: 1.45rem; font-weight: 500; margin: 0 0 0.5rem;">
+                    Consistent gains across Vision &amp; Vision-Language
+                  </h3>
+                  <p style="font-size: 0.93rem; color: var(--ink-secondary); margin: 0 0 0.85rem;">
+                    Plugging FPSA directly into Vision Transformers (e.g., ViT-B/16) and multimodal vision-language architectures delivers consistent accuracy improvements with zero added parameters.
+                  </p>
+                  <p style="font-size: 0.9rem; color: var(--ink-secondary); margin: 0;">
+                    Just like text tokens, uniform background patches stabilize in <strong>2–3 steps</strong> while complex object boundaries and cross-modal alignments naturally spend more iterations refining.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 3: 7B Decoder LLMs -->
+            <div class="result-panel" id="panel-llm">
+              <div class="metric-pair-grid">
+                <div class="metric-highlight">
+                  <div class="metric-big" style="color: var(--accent-q);">7B Scale</div>
+                  <div class="metric-title">Transfers to Decoder-Only LLMs</div>
+                  <p class="metric-note">
+                    Evaluated under <strong>matched LoRA fine-tuning</strong> — no full pretraining required to unlock iterative intra-layer refinement.
+                  </p>
+                </div>
+                <div class="metric-highlight">
+                  <div class="metric-big" style="color: var(--accent-k);">Adaptive</div>
+                  <div class="metric-title">Multi-Step Reasoning Lift</div>
+                  <p class="metric-note">
+                    Allows pretrained autoregressive models to spend extra refinement cycles inside attention on harder reasoning steps.
+                  </p>
+                </div>
+              </div>
+              <p style="font-size: 0.9rem; color: var(--ink-secondary); margin: 0;">
+                <strong>Practical takeaway:</strong> Because FPSA keeps the exact <code>W_Q, W_K, W_V, W_O</code> parameter layout, existing pretrained weights transfer cleanly into the closed-loop regime via lightweight LoRA adaptation.
+              </p>
+            </div>
+
+            <!-- Panel 4: Compute Cost -->
+            <div class="result-panel" id="panel-compute">
+              <p style="font-size: 0.92rem; color: var(--ink-secondary); margin: 0 0 1rem;">
+                Compared to repeating entire Transformer blocks (which duplicates FFN, LayerNorm, and residual overhead), FPSA iterates <em>only</em> the attention sub-layer. At a median of <strong>3–6 steps per layer</strong> relative to a scale-matched BERT-Base baseline:
+              </p>
+
+              <div class="bar-row">
+                <div class="bar-meta">
+                  <span><strong>Parameter Count</strong></span>
+                  <span style="font-family: var(--font-mono); color: var(--accent-eq); font-weight: 600;">1.00× (exact match)</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" style="width: 50%; background: var(--accent-eq);"></div>
+                </div>
+              </div>
+
+              <div class="bar-row">
+                <div class="bar-meta">
+                  <span><strong>Wall-Clock Latency</strong></span>
+                  <span style="font-family: var(--font-mono); color: var(--accent-q); font-weight: 600;">1.3× – 1.4×</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" style="width: 68%; background: var(--accent-q);"></div>
+                </div>
+              </div>
+
+              <div class="bar-row">
+                <div class="bar-meta">
+                  <span><strong>Compute (GFLOPs)</strong></span>
+                  <span style="font-family: var(--font-mono); color: var(--accent-k); font-weight: 600;">~1.6×</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" style="width: 80%; background: var(--accent-k);"></div>
+                </div>
+              </div>
+
+              <div class="bar-row" style="margin-bottom: 0;">
+                <div class="bar-meta">
+                  <span><strong>Backward Activation Memory (in iteration depth)</strong></span>
+                  <span style="font-family: var(--font-mono); color: var(--accent-eq); font-weight: 600;">O(1) constant</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" style="width: 50%; background: var(--accent-eq);"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="lab-footer">
+            <span>All headline numbers directly reflect <a href="https://arxiv.org/abs/2611.40535" target="_blank" rel="noopener noreferrer">arXiv:2611.40535</a>.</span>
+            <span>NeurIPS 2026</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Citation & Footer -->
+    <section class="citation-section">
+      <div class="prose">
+        <div class="citation-card">
+          <div class="citation-head">
+            <h3>Cite &amp; Explore</h3>
+            <div class="controls-row">
+              <a class="btn" href="https://github.com/mrinal18/fixed-point-self-attention" target="_blank" rel="noopener noreferrer">Code on GitHub ↗</a>
+              <a class="btn" href="https://arxiv.org/abs/2611.40535" target="_blank" rel="noopener noreferrer">Read on arXiv ↗</a>
+              <button class="btn btn-primary" id="copyBibBtn" type="button">Copy BibTeX</button>
+            </div>
+          </div>
+          <pre class="code-block" id="bibtexBlock"><code>@inproceedings{mathur2026closing,
+  title     = {Closing the Loop with Fixed-Point Self-Attention},
+  author    = {Mathur, Mrinal and Pearlmutter, Barak A. and Plis, Sergey},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2026},
+  eprint    = {2611.40535},
+  archivePrefix = {arXiv}
+}</code></pre>
+        </div>
+
+        <p class="footer-note">
+          Interactive explainer built for <em>Closing the Loop with Fixed-Point Self-Attention</em> ·
+          <a href="https://arxiv.org/abs/2611.40535" target="_blank" rel="noopener noreferrer">arXiv:2611.40535</a> ·
+          <a href="https://github.com/mrinal18/fixed-point-self-attention" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
