@@ -10,6 +10,7 @@ on:
       - ".github/workflows/fpsa-prime-ci.yml"
   push:
     branches:
+      - main
       - fpsa-prime-v0
     paths:
       - "src/fpsa_prime/**"
